@@ -110,6 +110,25 @@ def render_taylor_intro_card() -> bytes:
 
 
 # ---------- 工具入口 ----------
+# 渲染结果默认输出目录（保证图片有稳定路径可打开）
+import os
+
+DEFAULT_OUTPUT_DIR = os.environ.get(
+    "REASONIX_CARDS_OUTPUT_DIR",
+    "D:/学习区/.reasonix-cards-out",
+).rstrip("/\\")
+
+
+def _resolve_output_path(out_path: str | None, default_ext: str = ".png") -> str:
+    if out_path and os.path.isabs(out_path):
+        return out_path
+    safe = (out_path or "").strip()
+    name = safe if safe else "card"
+    if os.path.splitext(name)[1] not in (".png", ".jpg", ".jpeg", ".gif"):
+        name += default_ext
+    return os.path.join(DEFAULT_OUTPUT_DIR, name)
+
+
 def render_card(args: dict) -> bytes:
     """根据工具参数渲染相应卡片 PNG。当前实现「泰勒级数入门」。
 
@@ -120,6 +139,28 @@ def render_card(args: dict) -> bytes:
         return render_taylor_intro_card()
     # 未知主题回退到入门卡片
     return render_taylor_intro_card()
+
+
+def render_card_to_file(args: dict) -> str:
+    """渲染卡片 PNG 并写入磁盘，返回绝对路径。"""
+    png = render_card(args)
+    out_path = _resolve_output_path(args.get("output_file"))
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    with open(out_path, "wb") as fh:
+        fh.write(png)
+    return out_path
+
+
+def file_uri(path: str) -> str:
+    """把本地路径转成 file URI（正斜杠 + 适当编码）。"""
+    import pathlib
+    p = pathlib.Path(path).resolve()
+    return "file:///" + p.as_posix()
+
+
+def markdown_image(path: str, alt_text: str = "学习卡片") -> str:
+    """生成本地图片的 markdown 引用。"""
+    return f"![{alt_text}]({file_uri(path)})"
 
 
 def png_to_image_content(png_bytes: bytes) -> dict:

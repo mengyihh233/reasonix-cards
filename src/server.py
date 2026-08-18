@@ -25,7 +25,11 @@ import traceback
 import os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from cards import render_card, png_to_image_content  # noqa: E402
+from cards import (  # noqa: E402
+    render_card_to_file,
+    markdown_image,
+    png_to_image_content,
+)
 
 SERVER_INFO = {
     "name": "reasonix-cards",
@@ -38,7 +42,8 @@ TOOLS = [
     {
         "name": "render_card",
         "description": (
-            "生成一张可视化学习卡片 PNG，Reasonix 桌面端会把它内嵌渲染到聊天中。"
+            "生成一张可视化学习卡片 PNG 并写入磁盘，返回可点击打开/内嵌的 markdown 图片链接"
+            "（file:///<绝对路径>），同时附带图片的二进制 image content。"
             "当前支持主题：taylor-intro（泰勒级数入门：sin(x) 的麦克劳林多项式逼近图 + 展开公式）。"
             "用于用视觉卡片讲解数学概念。"
         ),
@@ -50,7 +55,11 @@ TOOLS = [
                     "enum": ["taylor-intro"],
                     "default": "taylor-intro",
                     "description": "卡片主题。当前支持 taylor-intro（泰勒级数入门）。",
-                }
+                },
+                "output_file": {
+                    "type": "string",
+                    "description": "PNG 输出文件名（可含子路径），默认写到输出目录。省略则用主题默认名。",
+                },
             },
             "additionalProperties": False,
         },
@@ -80,8 +89,14 @@ def _handle(method: str, params: dict) -> dict:
         tool_args = params.get("arguments") or {}
         if tool_name != "render_card":
             raise ValueError(f"unknown tool: {tool_name}")
-        png = render_card(tool_args)
-        content = [png_to_image_content(png)]
+        # 写 PNG 到磁盘，返回可打开的 markdown 图片链接 + 二进制 image content
+        out_path = render_card_to_file(tool_args)
+        markdown_link = markdown_image(out_path, "学习卡片")
+        png = open(out_path, "rb").read()
+        content = [
+            {"type": "text", "text": markdown_link},
+            png_to_image_content(png),
+        ]
         return {"content": content, "isError": False}
     raise ValueError(f"unsupported method: {method}")
 
