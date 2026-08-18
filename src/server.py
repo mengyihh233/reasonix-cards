@@ -101,16 +101,26 @@ def main() -> int:
         stdout_b.write(payload)
         stdout_b.flush()
 
-    for raw_line in stdin_b:
-        if len(raw_line) > (1 << 20):  # 1 MiB 行上限，超长直接丢弃防 DoS
+    MAX_LINE = 1 << 20  # 1 MiB
+
+    while True:
+        raw_line = stdin_b.readline(MAX_LINE + 1)
+        if not raw_line:
+            break  # EOF
+        # readline(n) 在行超限时返回前 n 字节且未含换行 → 丢弃剩余直到换行
+        if len(raw_line) > MAX_LINE:
+            rest = stdin_b.readline()  # 读完这一行的剩余部分，避免破坏后续帧边界
+            if not rest:
+                break
             continue
+
         line = raw_line.strip()
         if not line:
             continue
         try:
             msg = json.loads(line.decode("utf-8"))
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            continue  # 忽略不可解析的行
+        except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+            continue  # 忽略不可解析或深嵌套的行（防崩溃）
 
         if not isinstance(msg, dict):  # 顶层只能是 JSON 对象，防非 dict 触发崩溃
             continue
@@ -134,11 +144,11 @@ def main() -> int:
         try:
             result = _handle(method, params)
             write_line(_json_rpc(msg_id, result))
-        except Exception as exc:  # noqa: BLE001
-            # 详情仅写入宿主日志（stderr），不给客户端回具体实现细节
+        except Exception:  # noqa: BLE001
+            # 详情仅写入宿主日志（stderr），客户端只收固定的通用错误标识，不泄露实现细节
             stderr_b.write(traceback.format_exc().encode("utf-8", errors="replace"))
             stderr_b.flush()
-            write_line(_json_rpc_error(msg_id, -32603, type(exc).__name__))
+            write_line(_json_rpc_error(msg_id, -32603, "InternalError"))
     return 0
 
 
