@@ -1,5 +1,5 @@
 {
-  "apiVersion": "reasonix.io/plugin/v1",
+  "apiVersion": "reasonix.io/plugin/v2",
   "name": "reasonix-cards",
   "version": "0.1.0",
   "description": "Reasonix 可视化学习卡片：MCP 工具 render_card 用 matplotlib 生成 PNG 卡片（当前含泰勒级数入门），Reasonix 桌面端内嵌渲染到聊天。",
