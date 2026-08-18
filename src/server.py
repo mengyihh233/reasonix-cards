@@ -4,11 +4,15 @@
 暴露 MCP 工具给 Reasonix。工具返回 PNG 图片卡片，Reasonix 桌面端把
 image content 内嵌渲染进聊天。
 
-协议：MCP over stdio（JSON-RPC 2.0），零第三方依赖。
+协议：MCP over stdio（JSON-RPC 2.0，newline-delimited JSON，NDJSON），零第三方依赖。
+当前 MCP stdio transport 用「每行一个 JSON 消息」的 NDJSON 格式（见官方
+mcp/client/stdio.py：`data = (json + "\\n").encode(...)`），不再使用旧的
+Content-Length 帧。
+
 启用方式（Reasonix 全局 config.toml）：
     [[plugins]]
     name    = "reasonix-cards"
-    command = "python"
+    command = "C:\\Users\\lsy08\\python.exe"
     args    = ["D:\\reasonix-cards\\src\\server.py"]
 """
 from __future__ import annotations
@@ -54,41 +58,12 @@ TOOLS = [
 ]
 
 
-def _text(content: str) -> dict:
-    return {"type": "text", "text": content}
-
-
 def _json_rpc(id, result):
     return {"jsonrpc": "2.0", "id": id, "result": result}
 
 
 def _json_rpc_error(id, code, message):
     return {"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}
-
-
-def _read_message() -> str | None:
-    """从 stdin 读一条 MCP 消息（Content-Length 帧）。"""
-    headers = {}
-    while True:
-        line = sys.stdin.buffer.readline()
-        if not line:
-            return None
-        if line in (b"\r\n", b"\n"):
-            break
-        name, _, value = line.decode("ascii").partition(":")
-        headers[name.strip().lower()] = value.strip()
-    length = int(headers.get("content-length", "0"))
-    if length <= 0:
-        return None
-    body = sys.stdin.buffer.read(length)
-    return body.decode("utf-8")
-
-
-def _send(payload: dict) -> None:
-    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    sys.stdout.buffer.write(f"Content-Length: {len(body)}\r\n\r\n".encode("ascii"))
-    sys.stdout.buffer.write(body)
-    sys.stdout.buffer.flush()
 
 
 def _handle(method: str, params: dict) -> dict:
@@ -112,41 +87,52 @@ def _handle(method: str, params: dict) -> dict:
 
 
 def main() -> int:
-    while True:
-        raw = _read_message()
-        if raw is None:
-            return 0
+    """NDJSON 主循环：stdin 逐行读取 JSON-RPC 消息，stdout 逐行回 JSON。
+
+    全部使用字节级 I/O（sys.stdin.buffer / stdout.buffer）以 UTF-8 传输，
+    避免 Windows 控制台代码页（GBK）把中文 json 重新编码坏掉。
+    """
+    stdin_b = sys.stdin.buffer
+    stdout_b = sys.stdout.buffer
+    stderr_b = sys.stderr.buffer
+
+    def write_line(obj: dict) -> None:
+        payload = json.dumps(obj, ensure_ascii=False).encode("utf-8") + b"\n"
+        stdout_b.write(payload)
+        stdout_b.flush()
+
+    for raw_line in stdin_b:
+        line = raw_line.strip()
+        if not line:
+            continue
         try:
-            msg = json.loads(raw)
-        except json.JSONDecodeError:
+            msg = json.loads(line.decode("utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError):
             continue  # 忽略不可解析的行
 
         method = msg.get("method")
         params = msg.get("params") or {}
         msg_id = msg.get("id")
 
-        if method == "notifications/initialized":
+        if method in ("notifications/initialized", "notifications/cancelled"):
             continue
-        if method == "notifications/cancelled":
-            continue
-        if method in ("ping", "notifications/ping"):
-            # ping 没有 id 时是通知，只有带 id 的请求才回
+        if method == "ping":
             if msg_id is not None:
-                _send(_json_rpc(msg_id, {}))
+                write_line(_json_rpc(msg_id, {}))
+            continue
+        if method == "notifications/ping":
             continue
 
         if msg_id is None:
-            # 没有 id 的通知类消息，静默忽略
-            continue
+            continue  # 无 id 的通知，静默忽略
 
         try:
             result = _handle(method, params)
-            _send(_json_rpc(msg_id, result))
+            write_line(_json_rpc(msg_id, result))
         except Exception as exc:  # noqa: BLE001
-            err = _json_rpc_error(msg_id, -32603, str(exc))
-            sys.stderr.write(traceback.format_exc())
-            sys.stderr.flush()
-            _send(err)
+            stderr_b.write(traceback.format_exc().encode("utf-8", errors="replace"))
+            stderr_b.flush()
+            write_line(_json_rpc_error(msg_id, -32603, str(exc)))
     return 0
 
 
