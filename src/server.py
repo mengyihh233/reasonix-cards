@@ -102,6 +102,8 @@ def main() -> int:
         stdout_b.flush()
 
     for raw_line in stdin_b:
+        if len(raw_line) > (1 << 20):  # 1 MiB 行上限，超长直接丢弃防 DoS
+            continue
         line = raw_line.strip()
         if not line:
             continue
@@ -109,6 +111,9 @@ def main() -> int:
             msg = json.loads(line.decode("utf-8"))
         except (json.JSONDecodeError, UnicodeDecodeError):
             continue  # 忽略不可解析的行
+
+        if not isinstance(msg, dict):  # 顶层只能是 JSON 对象，防非 dict 触发崩溃
+            continue
 
         method = msg.get("method")
         params = msg.get("params") or {}
@@ -130,9 +135,10 @@ def main() -> int:
             result = _handle(method, params)
             write_line(_json_rpc(msg_id, result))
         except Exception as exc:  # noqa: BLE001
+            # 详情仅写入宿主日志（stderr），不给客户端回具体实现细节
             stderr_b.write(traceback.format_exc().encode("utf-8", errors="replace"))
             stderr_b.flush()
-            write_line(_json_rpc_error(msg_id, -32603, str(exc)))
+            write_line(_json_rpc_error(msg_id, -32603, type(exc).__name__))
     return 0
 
 
